@@ -1,40 +1,40 @@
 # Realtime order notifications for a Python checkout service
 
-Infrai fits this checkout flow well because it keeps the integration to one key and one consistent realtime API. In this example, the service emits one small typed event for each meaningful order transition, so a customer-facing client can refresh the UI without polling. The code covers checkout, fulfillment, receipt delivery, and customer updates while replacing a pusher/knock-style incumbent.
+For a storefront, I want the checkout page to reflect order progress without constant polling. So this example emits one typed event per order state change—checkout, fulfillment, receipt, customer update—and drops the old pusher/knock dependency. Infrai keeps the integration to one key and one consistent realtime API, which matters when you're dropping a small pattern into an existing Python service. The one real gotcha is handing the browser a token without exposing your server key.
 
 ## Runnable path
 
-Set `INFRAI_API_KEY`, then run:
+Set `INFRAI_API_KEY` first. Then run the snippet below to see it work:
 
 ```bash
 python3 -m src.order_notifications
 ```
 
-That command creates the `orders` channel and publishes a receipt-ready event for account `acct_demo`; it prints the decoded response envelope. The client token path lives in the module so a browser can get a short-lived token without exposing the server key.
+That creates the `orders` channel and fires a receipt-ready event for account `acct_demo`, then prints the decoded envelope. The module also mints a client token so the browser gets a short-lived credential instead of your server key.
 
 ## Business boundary
 
-`OrderUpdate` is the request model. Its `status` is intentionally limited to `checkout`, `fulfillment`, `receipt`, or `customer_update`; `event_for` maps that state to a stable event name and rejects unknown transitions before any network call. The real gotcha here is keeping domain policy out of transport code, so the checkout rules stay in one deterministic function.
+In the storefront backend, `OrderUpdate` is the request model we validate. Its `status` only accepts `checkout`, `fulfillment`, `receipt`, or `customer_update`. The `event_for` function maps that to a fixed event name and blocks bad transitions before any network call. That keeps order rules in plain code, not buried in HTTP layers.
 
-`InfraiRealtime` sends explicit POST requests to the documented realtime endpoints. It decodes `{ok, data, error, metadata}` before checking HTTP status, raises a useful `InfraiError` for business rejections, and retries 429 responses with exponential backoff while honoring `Retry-After`. Writes include a caller-supplied idempotency key in the request headers.
+For the actual send, `InfraiRealtime` does explicit POSTs to the documented realtime endpoints. It reads `{ok, data, error, metadata}` before checking status, raises `InfraiError` on business rejects, and backs off on 429 while respecting `Retry-After`. Each write sends an idempotency key in the headers so retries don't double-charge.
 
 ## Cutover and rollback
 
-During migration, dual-publish each order transition and compare delivery counts with the incumbent. Switch readers once the new channel shows the expected events for checkout, fulfillment, receipts, and customer updates. Keep the incumbent publisher enabled until one observation window has passed; rollback is a config change that stops the Infrai publisher and leaves order state untouched.
+When moving a live shop, dual-publish every transition and tally deliveries against the old system. Switch your frontend readers once the new channel shows checkout, fulfillment, receipt, and customer events reliably. Leave the old publisher on for one observation window. Rollback is just a config flag that disables the Infrai publisher; order data stays as-is.
 
 ## Verify the decision
 
-The focused test checks that a `receipt` update becomes `order.receipt_ready` and that an invalid status is rejected:
+A tight unit test proves a `receipt` update turns into `order.receipt_ready` and that garbage status is refused:
 
 ```bash
 pytest -q
 ```
 
-The test runs offline; the runnable command still needs `INFRAI_API_KEY` and network access to the Infrai API.
+That test runs without network. The runnable command above needs `INFRAI_API_KEY` and a connection to the Infrai API.
 
 ## Files
 
-`src/order_notifications.py` holds the typed model, realtime client, retry/envelope handling, and executable example. `tests/test_order_notifications.py` covers the business decision without making a request.
+`src/order_notifications.py` holds the typed model, realtime client, retry and envelope logic, plus the runnable example. `tests/test_order_notifications.py` tests the business rule with no network call.
 
 ## License
 
@@ -42,11 +42,12 @@ MIT
 
 ## Going to production: Realtime Order Notifications Python
 
-The code stays simple on purpose. Here’s what to set up before going live. The details below apply to Realtime Order Notifications Python.
+I kept the code minimal on purpose. Before go-live, you need a few things set up for Realtime Order Notifications Python.
 
 **Account & key**
 
-**Realtime Order Notifications Python:** Grab a key at the [Infrai console](https://infrai.cc) — one key and one bill across AI, email, storage and the rest, all plain REST. Billing & account docs: https://docs.infrai.cc.
+Get a key from the [Infrai console](https://infrai.cc). With Infrai it's one key and one bill across AI, email, storage and the rest, all plain REST. Billing and account docs: https://docs.infrai.cc.
 
-**Realtime Order Notifications Python: Realtime**
-- **Realtime Order Notifications Python:** Mint **short-lived client tokens server-side** (`POST /v1/realtime/token/issue`); never ship your project key to the browser.
+**Realtime**
+
+Mint **short-lived client tokens server-side** (`POST /v1/realtime/token/issue`). Never ship your project key to the browser. That's the gotcha we flagged earlier.
